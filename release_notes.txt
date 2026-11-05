@@ -1,0 +1,22 @@
+﻿## Changes in v2.6.1
+
+- select-size dialog: add YUV format selector (420 / 422 / 444 / NV12 / 420le10) as radio buttons;
+  size candidates and frame counts are recomputed for the chosen format
+- color format detection from filename (420le10 / nv12 / 444 / 422 / 420) now feeds the dialog default;
+  the dialog choice is applied back to the player
+- redraw after wake-up from sleep (WM_POWERBROADCAST) and display-mode change (WM_DISPLAYCHANGE)
+- fix FFORWARD overshoot (cursor clamped to the last frame)
+
+## Changes since v2.5.0
+
+- support .y4m (YUV4MPEG2) with header parsing, frame header handling
+- improve yuv-size detection: filename parsing, multiple candidates selection, inline custom w/h
+- optimize speed: mmap, OpenMP yuv2rgb, shader path for YUV420/10bit, mmTimer
+
+### Commits
+- feat: inline custom w/h in size selection dialog, fix bold/truncation (6f59c34)
+- perf: accelerate 4K YUV420/10bit via mmap + OpenMP + shader (639b976)
+- feat:  improve the logic of YUV size detection (b3361c2)
+- doc: refine README.md and add how to build with msbuild (43242f2)
+- feat: support .y4m && chore: src trimming, build tool agnostic, remove PCRE, utf-8 fix, drop sln (6b1d2aa)
+- bug fix on RGB24/RGB32 handler (changing pixel order from rgb to bgr) (24c2941)
