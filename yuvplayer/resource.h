@@ -86,6 +86,11 @@
 #define IDC_STATIC_X                      1013
 #define IDC_STATIC_W                      1014
 #define IDC_STATIC_H                      1015
+#define IDC_FMT_420                       2200
+#define IDC_FMT_422                       2201
+#define IDC_FMT_444                       2202
+#define IDC_FMT_NV12                      2203
+#define IDC_FMT_420LE10                   2204
 
 // Next default values for new objects
 //

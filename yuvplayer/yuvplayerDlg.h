@@ -162,6 +162,7 @@ public:
     afx_msg void OnBnClickedFforward();
 
     afx_msg void OnTimer(UINT_PTR nIDEvent);
+    afx_msg LRESULT OnPowerBroadcast(WPARAM wParam, LPARAM lParam);
     afx_msg void OnFileExit();
     afx_msg BOOL PreTranslateMessage(MSG* pMsg);
     afx_msg void OnDestroy();

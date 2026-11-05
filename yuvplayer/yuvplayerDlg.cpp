@@ -153,6 +153,7 @@ BEGIN_MESSAGE_MAP(CyuvplayerDlg, CDialog)
     ON_COMMAND(ID_CMENU_SAVE_YUV422, &CyuvplayerDlg::OnCmenuSaveYuv422)
     ON_COMMAND(ID_CMENU_SAVE_YUV420, &CyuvplayerDlg::OnCmenuSaveYuv420)
     ON_COMMAND(ID_CMENU_SAVE_RGB, &CyuvplayerDlg::OnCmenuSaveRgb)
+    ON_MESSAGE(WM_POWERBROADCAST, &CyuvplayerDlg::OnPowerBroadcast)
 END_MESSAGE_MAP()
 
 
@@ -838,8 +839,10 @@ void CyuvplayerDlg::yuv2rgb(void)
 
 void CyuvplayerDlg::fforward(void)
 {
-    if ( ++cur >= count )
-        cur = count;
+    if ( count <= 0 )
+        cur = 0;
+    else if ( ++cur > count - 1 )
+        cur = count - 1;
 
     LoadFrame();
 }
@@ -935,6 +938,20 @@ void CyuvplayerDlg::OnTimer(UINT_PTR nIDEvent)
         fforward();
 
     CDialog::OnTimer(nIDEvent);
+}
+
+LRESULT CyuvplayerDlg::OnPowerBroadcast(WPARAM wParam, LPARAM lParam)
+{
+    // Display driver may discard texture/backbuffer contents while sleeping;
+    // re-upload the current frame when the system resumes.
+    if (wParam == PBT_APMRESUMEAUTOMATIC || wParam == PBT_APMRESUMESUSPEND) {
+        LoadFrame();
+        if (OpenGLView && OpenGLView->m_hWnd) {
+            OpenGLView->Invalidate(NULL);
+            OpenGLView->UpdateWindow();
+        }
+    }
+    return TRUE;
 }
 
 void CyuvplayerDlg::OnFileExit()
@@ -1040,7 +1057,6 @@ BOOL CyuvplayerDlg::PreTranslateMessage(MSG* pMsg)
 void CyuvplayerDlg::OnDestroy()
 {
     CDialog::OnDestroy();
-
     // TODO: Add your message handler code here
     delete customDlg;
 
@@ -1199,13 +1215,24 @@ void CyuvplayerDlg::FileOpen( wchar_t* path )
         m_sizeHdrFrame = pos_frm_hdr_end + 1;
 
     } else {
-        OnColor(ID_COLOR_YUV420); // default color YUV420
-
         // get filename
         if ((file = wcsrchr(path, L'\\')) == NULL)
             file = path;
         else
             file = file++;
+
+        // color detection from filename: 420le10/ nv12/ 444/ 422/ 420
+        UINT nIDcolor = ID_COLOR_YUV420; // default color YUV420
+        {
+            const wchar_t *color_kword[5] = { L"420le10", L"nv12", L"444", L"422", L"420" };
+            const UINT color_id[5] = { ID_COLOR_YUV420_10LE, ID_COLOR_NV12, ID_COLOR_YUV444, ID_COLOR_YUV422, ID_COLOR_YUV420 };
+            for (i = 0; i < 5; ++i)
+                if (StrStrIW(file, color_kword[i]) != NULL) {
+                    nIDcolor = color_id[i];
+                    break;
+                }
+            OnColor(nIDcolor);
+        }
 
         // 1st detection: 2160p/ 1080p/ 720p/ 540p/ 360p
         for (i = 0; size_info[i].string != NULL; i++)
@@ -1250,34 +1277,35 @@ void CyuvplayerDlg::FileOpen( wchar_t* path )
             };
             __int64 fileSize = pMapped ? mappedSize : _filelengthi64(fd);
             if (fileSize > 0) {
-                int candIdx[64]; __int64 candFrames[64]; int nCand = 0;
+                int nCand = 0;
+                int candOnly = -1;
                 int nTotal = sizeof(sizeWHcand) / sizeof(sizeWHcand[0]);
-                for (int k = 0; k < nTotal && nCand < 64; ++k) {
+                for (int k = 0; k < nTotal; ++k) {
                     int w = sizeWHcand[k][0], h = sizeWHcand[k][1];
                     __int64 frame = (__int64)w * h * 3 / 2; // YUV420
                     if (frame > 0 && fileSize % frame == 0) {
-                        candIdx[nCand] = k; candFrames[nCand] = fileSize / frame; nCand++;
+                        candOnly = k; nCand++;
                     }
                 }
                 if (nCand == 1) {
-                    hdr_w = sizeWHcand[candIdx[0]][0]; hdr_h = sizeWHcand[candIdx[0]][1];
+                    hdr_w = sizeWHcand[candOnly][0]; hdr_h = sizeWHcand[candOnly][1];
                 } else if (nCand > 1) {
                     CSelectSizeDialog dlg(this);
-                    dlg.SetCandidates(sizeWHcand, candIdx, candFrames, nCand, fileSize);
+                    dlg.SetCandidates(sizeWHcand, nTotal, fileSize);
+                    // init combo with detected color (420 default)
+                    dlg.SetInitColor(nIDcolor);
                     // init custom w/h with last customDlg values
                     dlg.m_customW = customDlg->width;
                     dlg.m_customH = customDlg->height;
                     if (dlg.DoModal() == IDOK) {
+                        OnColor(dlg.m_colorID);
                         if (dlg.m_isCustom) {
                             hdr_w = (int)dlg.m_customW;
                             hdr_h = (int)dlg.m_customH;
                             nIDsizeWH = ID_SIZE_CUSTOM;
                         } else {
-                            int sel = dlg.m_selectedIdx;
-                            if (sel >= 0 && sel < nCand) {
-                                hdr_w = sizeWHcand[candIdx[sel]][0];
-                                hdr_h = sizeWHcand[candIdx[sel]][1];
-                            }
+                            hdr_w = dlg.m_selW;
+                            hdr_h = dlg.m_selH;
                         }
                     }
                     // if IDCANCEL, leave hdr_w==0 -> fall through to default

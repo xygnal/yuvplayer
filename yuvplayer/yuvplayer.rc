@@ -102,7 +102,13 @@ STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_CAPTION | WS_SYSM
 CAPTION "Select YUV size"
 FONT 8, "MS Shell Dlg", 400, 0, 0x1
 BEGIN
-    LTEXT           "File size is multiple of several YUV420 sizes. Select one:",IDC_STATIC,7,7,246,8
+    LTEXT           "File size is multiple of several YUV sizes. Select one:",IDC_STATIC,7,7,246,8
+    GROUPBOX        "Format",IDC_STATIC,194,28,59,74
+    CONTROL         "420",IDC_FMT_420,"Button",BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP,199,38,50,10
+    CONTROL         "422",IDC_FMT_422,"Button",BS_AUTORADIOBUTTON,199,50,50,10
+    CONTROL         "444",IDC_FMT_444,"Button",BS_AUTORADIOBUTTON,199,62,50,10
+    CONTROL         "NV12",IDC_FMT_NV12,"Button",BS_AUTORADIOBUTTON,199,74,50,10
+    CONTROL         "420le10",IDC_FMT_420LE10,"Button",BS_AUTORADIOBUTTON,199,86,50,10
     EDITTEXT        IDC_EDIT_CUSTOM_W,58,123,40,14,ES_AUTOHSCROLL | ES_NUMBER | WS_DISABLED
     EDITTEXT        IDC_EDIT_CUSTOM_H,112,123,40,14,ES_AUTOHSCROLL | ES_NUMBER | WS_DISABLED
     LTEXT           "x",IDC_STATIC_X,101,126,8,8
@@ -119,8 +125,8 @@ END
 //
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 2,5,0,0
- PRODUCTVERSION 2,5,0,0
+ FILEVERSION 2,6,1,0
+ PRODUCTVERSION 2,6,1,0
  FILEFLAGSMASK 0x3fL
 #ifdef _DEBUG
  FILEFLAGS 0x1L
@@ -136,12 +142,12 @@ BEGIN
         BLOCK "080004e4"
         BEGIN
             VALUE "FileDescription", "YUV file viewer"
-            VALUE "FileVersion", "2.5.0.0"
+            VALUE "FileVersion", "2.6.1.0"
             VALUE "InternalName", "yuvplayer.exe"
             VALUE "LegalCopyright", "Copyright Tae-young (c).  All rights reserved."
             VALUE "OriginalFilename", "yuvplayer.exe"
             VALUE "ProductName", "YUVplayer"
-            VALUE "ProductVersion", "2.5.0.0"
+            VALUE "ProductVersion", "2.6.1.0"
         END
     END
     BLOCK "VarFileInfo"

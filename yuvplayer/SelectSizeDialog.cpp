@@ -2,6 +2,9 @@
 #include "yuvplayer.h"
 #include "SelectSizeDialog.h"
 
+static const UINT g_formatColorID[5] = { ID_COLOR_YUV420, ID_COLOR_YUV422, ID_COLOR_YUV444, ID_COLOR_NV12, ID_COLOR_YUV420_10LE };
+static const UINT g_formatRadioID[5] = { IDC_FMT_420, IDC_FMT_422, IDC_FMT_444, IDC_FMT_NV12, IDC_FMT_420LE10 };
+
 IMPLEMENT_DYNAMIC(CSelectSizeDialog, CDialog)
 
 CSelectSizeDialog::CSelectSizeDialog(CWnd* pParent /*=NULL*/)
@@ -10,9 +13,14 @@ CSelectSizeDialog::CSelectSizeDialog(CWnd* pParent /*=NULL*/)
     , m_isCustom(FALSE)
     , m_customW(352)
     , m_customH(288)
+    , m_colorID(ID_COLOR_YUV420)
+    , m_selW(0)
+    , m_selH(0)
     , m_sizeWHcand(NULL)
+    , m_nTotal(0)
     , m_nCand(0)
     , m_fileSize(0)
+    , m_format(0)
 {
 }
 
@@ -23,14 +31,47 @@ CSelectSizeDialog::~CSelectSizeDialog()
     m_radios.RemoveAll();
 }
 
-void CSelectSizeDialog::SetCandidates(const int (*sizeWHcand)[2], const int* candIdx, const __int64* candFrames, int nCand, __int64 fileSize)
+void CSelectSizeDialog::SetCandidates(const int (*sizeWHcand)[2], int nTotal, __int64 fileSize)
 {
     m_sizeWHcand = sizeWHcand;
-    m_nCand = nCand;
+    m_nTotal = nTotal;
     m_fileSize = fileSize;
-    for (int i = 0; i < nCand && i < 64; ++i) {
-        m_candIdx[i] = candIdx[i];
-        m_candFrames[i] = candFrames[i];
+}
+
+void CSelectSizeDialog::SetInitColor(UINT nIDcolor)
+{
+    for (int i = 0; i < 5; ++i)
+        if (g_formatColorID[i] == nIDcolor) {
+            m_format = i;
+            return;
+        }
+    m_format = 0;
+}
+
+__int64 CSelectSizeDialog::FrameBytes(int w, int h) const
+{
+    __int64 wh = (__int64)w * h;
+    switch (m_format) {
+        case 1: return wh * 2; // YUV422
+        case 2: return wh * 3; // YUV444
+        case 3: return wh * 3 / 2; // NV12
+        case 4: return wh * 3; // YUV420 10bit LE
+        default: return wh * 3 / 2; // YUV420
+    }
+}
+
+void CSelectSizeDialog::UpdateCandidates()
+{
+    m_nCand = 0;
+    for (int k = 0; k < m_nTotal && m_nCand < 64; ++k) {
+        int w = m_sizeWHcand[k][0], h = m_sizeWHcand[k][1];
+        __int64 fb = FrameBytes(w, h);
+        if (fb > 0 && m_fileSize % fb == 0) {
+            m_candW[m_nCand] = w;
+            m_candH[m_nCand] = h;
+            m_candFrames[m_nCand] = m_fileSize / fb;
+            m_nCand++;
+        }
     }
 }
 
@@ -45,6 +86,7 @@ void CSelectSizeDialog::DoDataExchange(CDataExchange* pDX)
 
 BEGIN_MESSAGE_MAP(CSelectSizeDialog, CDialog)
     ON_CONTROL_RANGE(BN_CLICKED, 2000, 2064, OnRadioClicked)
+    ON_CONTROL_RANGE(BN_CLICKED, IDC_FMT_420, IDC_FMT_420LE10, OnFormatClicked)
     ON_EN_CHANGE(IDC_EDIT_CUSTOM_W, OnEnChangeCustom)
     ON_EN_CHANGE(IDC_EDIT_CUSTOM_H, OnEnChangeCustom)
 END_MESSAGE_MAP()
@@ -53,6 +95,10 @@ BOOL CSelectSizeDialog::OnInitDialog()
 {
     CDialog::OnInitDialog();
 
+    CButton* fmtBtn = (CButton*)GetDlgItem(g_formatRadioID[m_format]);
+    if (fmtBtn) fmtBtn->SetCheck(BST_CHECKED);
+
+    UpdateCandidates();
     CreateRadios();
     LayoutControls();
     UpdateCustomEnable();
@@ -74,24 +120,19 @@ void CSelectSizeDialog::CreateRadios()
     // positions in dialog units converted to pixels via MapDialogRect
     const int IDC_RADIO_BASE = 2000;
     const int startX = 7;
-    const int startY = 20;
+    const int startY = 34;
     const int dy = 12; // dialog units vertical spacing
 
     CFont* dlgFont = GetFont();
     for (int i = 0; i < m_nCand; ++i) {
-        int w = m_sizeWHcand[m_candIdx[i]][0];
-        int h = m_sizeWHcand[m_candIdx[i]][1];
         wchar_t label[64];
-        swprintf(label, 64, L"%dx%d - %lld frames", w, h, m_candFrames[i]);
+        swprintf(label, 64, L"%dx%d - %lld frames", m_candW[i], m_candH[i], m_candFrames[i]);
 
         CButton* btn = new CButton();
-        CRect rc(startX, startY + i*dy, startX + 246, startY + i*dy + 10);
+        CRect rc(startX, startY + i*dy, startX + 180, startY + i*dy + 10);
         MapDialogRect(&rc);
-        DWORD style = WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON | WS_GROUP;
+        DWORD style = WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON;
         if (i == 0) style |= WS_GROUP;
-        else style &= ~WS_GROUP;
-        // use BS_AUTORADIOBUTTON without WS_GROUP for subsequent to make them grouped
-        if (i != 0) style = WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON;
         btn->Create(label, style, rc, this, IDC_RADIO_BASE + i);
         if (dlgFont) btn->SetFont(dlgFont, FALSE);
         m_radios.Add(btn);
@@ -113,18 +154,18 @@ void CSelectSizeDialog::CreateRadios()
 void CSelectSizeDialog::LayoutControls()
 {
     // Move custom W/H edits and labels next to custom radio, and OK/Cancel below
-    const int startY = 20;
+    const int startY = 34;
     const int dy = 12;
     int customIdx = m_nCand;
     int customYdu = startY + customIdx*dy; // dialog units Y of custom radio
 
     // Convert dialog units to pixels for positioning
-    CRect rcRadio(0,0,0,0);
     // Get custom radio rect to align edits vertically centered
-    CButton* customBtn = (CButton*)GetDlgItem(2000 + customIdx);
-    if (!customBtn) return;
+    int customRadioID = 2000 + customIdx;
+    CWnd* customWnd = GetDlgItem(customRadioID);
+    if (!customWnd) return;
     CRect rcCustom;
-    customBtn->GetWindowRect(&rcCustom);
+    customWnd->GetWindowRect(&rcCustom);
     ScreenToClient(&rcCustom);
 
     // Edits: place to the right of custom radio (approx 35 du offset, avoid overlap with widened Custom radio)
@@ -260,10 +301,51 @@ void CSelectSizeDialog::OnEnChangeCustom()
     }
 }
 
+void CSelectSizeDialog::OnFormatClicked(UINT nID)
+{
+    int sel = nID - IDC_FMT_420;
+    if (sel < 0 || sel > 4) return;
+
+    // ensure check states (BS_AUTORADIOBUTTON handles group, but ensure)
+    for (int i = 0; i < 5; ++i) {
+        CButton* b = (CButton*)GetDlgItem(g_formatRadioID[i]);
+        if (b) b->SetCheck(i == sel ? BST_CHECKED : BST_UNCHECKED);
+    }
+    if (m_format == sel) return;
+    m_format = sel;
+
+    // destroy old size radios
+    for (int i = 0; i < m_radios.GetSize(); ++i) {
+        CButton* b = m_radios[i];
+        if (b->GetSafeHwnd()) b->DestroyWindow();
+        delete b;
+    }
+    m_radios.RemoveAll();
+
+    UpdateCandidates();
+    CreateRadios();
+    LayoutControls();
+
+    if (m_radios.GetSize() > 0) {
+        CButton* btn = (CButton*)GetDlgItem(2000);
+        if (btn) btn->SetCheck(BST_CHECKED);
+        m_selectedIdx = 0;
+    } else {
+        m_selectedIdx = m_nCand;
+    }
+    m_isCustom = FALSE;
+    UpdateCustomEnable();
+}
+
 void CSelectSizeDialog::OnOK()
 {
     // if custom not selected, just close
     if (m_selectedIdx != m_nCand) {
+        m_colorID = g_formatColorID[m_format];
+        if (m_selectedIdx >= 0 && m_selectedIdx < m_nCand) {
+            m_selW = m_candW[m_selectedIdx];
+            m_selH = m_candH[m_selectedIdx];
+        }
         CDialog::OnOK();
         return;
     }
@@ -275,5 +357,6 @@ void CSelectSizeDialog::OnOK()
         return;
     }
     m_isCustom = TRUE;
+    m_colorID = g_formatColorID[m_format];
     CDialog::OnOK();
 }

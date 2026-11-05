@@ -116,6 +116,7 @@ COpenGLView::~COpenGLView()
 BEGIN_MESSAGE_MAP(COpenGLView, CView)
     ON_WM_CREATE()
     ON_WM_SIZE()
+    ON_MESSAGE(WM_DISPLAYCHANGE, OnDisplayChange)
     ON_WM_DESTROY()
     ON_WM_ERASEBKGND()
 END_MESSAGE_MAP()
@@ -303,6 +304,18 @@ void COpenGLView::OnSize(UINT nType, int cx, int cy)
     glViewport(0,0,cx,cy);
     glMatrixMode(GL_PROJECTION); glLoadIdentity(); glOrtho(0,cx,cy,0,0,100);
     glMatrixMode(GL_MODELVIEW); glLoadIdentity(); glTranslatef(0,0,-10.0f); glScalef(ratio,ratio,1.f);
+}
+
+LRESULT COpenGLView::OnDisplayChange(WPARAM wParam, LPARAM lParam)
+{
+    // Display mode may change while sleeping; reapply viewport and redraw
+    RECT r;
+    GetClientRect(&r);
+    glViewport(0,0,r.right,r.bottom);
+    glMatrixMode(GL_PROJECTION); glLoadIdentity(); glOrtho(0,r.right,r.bottom,0,0,100);
+    glMatrixMode(GL_MODELVIEW); glLoadIdentity(); glTranslatef(0,0,-10.0f); glScalef(ratio,ratio,1.f);
+    Invalidate(NULL);
+    return TRUE;
 }
 
 void COpenGLView::OnDestroy()
