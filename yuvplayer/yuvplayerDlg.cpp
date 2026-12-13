@@ -533,9 +533,9 @@ BOOL CyuvplayerDlg::ZoomStep(BOOL zoomIn)
     };
 
     int current = 0;
-    float best = fabs(ratio - zoomRatios[0]);
+    float best = (float)fabs(ratio - zoomRatios[0]);
     for (int i = 1; i < 5; i++) {
-        float diff = fabs(ratio - zoomRatios[i]);
+        float diff = (float)fabs(ratio - zoomRatios[i]);
         if (diff < best) {
             best = diff;
             current = i;
