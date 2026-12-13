@@ -55,6 +55,8 @@
 #define new DEBUG_NEW
 #endif
 
+#define MAX_VIEW_DIM 8192
+
 typedef struct
 {
     wchar_t* string;
@@ -88,6 +90,8 @@ CyuvplayerDlg::CyuvplayerDlg(CWnd* pParent /*=NULL*/)
     m_hIcon = AfxGetApp()->LoadIcon(IDR_MAINFRAME);
 
     y = u = v = rgba = misc = segment = NULL;
+    width = height = 0;
+    t_width = t_height = 0;
 
     m_color = YUV420;
     m_sizeHdrFile = 0;
@@ -105,10 +109,19 @@ CyuvplayerDlg::CyuvplayerDlg(CWnd* pParent /*=NULL*/)
     mappedSize = 0;
     ratio = 1.0;
 
+    contentW = contentH = 0;
+    visibleW = visibleH = 0;
+    scrollX = scrollY = 0;
+    hasHScroll = hasVScroll = FALSE;
+
     segment_option = 0;
 
     count = cur = 0;
     started = FALSE;
+    loadingFile = FALSE;
+    panning = FALSE;
+    panLast = CPoint(0, 0);
+    lastZoomTick = 0;
 
     filename = new wchar_t[MAX_PATH_LEN];
     wsprintf(filename, L"%s", L"YUV player");
@@ -148,6 +161,7 @@ BEGIN_MESSAGE_MAP(CyuvplayerDlg, CDialog)
     ON_COMMAND(ID_FILE_GO, &CyuvplayerDlg::OnFileGo)
     ON_WM_CONTEXTMENU()
     ON_WM_HSCROLL()
+    ON_WM_VSCROLL()
     ON_COMMAND(ID_CMENU_SAVE_LUMINANCE, &CyuvplayerDlg::OnCmenuSaveLuminance)
     ON_COMMAND(ID_CMENU_SAVE_YUV444, &CyuvplayerDlg::OnCmenuSaveYuv444)
     ON_COMMAND(ID_CMENU_SAVE_YUV422, &CyuvplayerDlg::OnCmenuSaveYuv422)
@@ -162,6 +176,10 @@ END_MESSAGE_MAP()
 BOOL CyuvplayerDlg::OnInitDialog()
 {
     CDialog::OnInitDialog();
+
+    // Scrollbars come from the dialog template; keep them hidden until needed.
+    ShowScrollBar(SB_HORZ, FALSE);
+    ShowScrollBar(SB_VERT, FALSE);
 
     // Set the icon for this dialog.  The framework does this automatically
     //  when the application's main window is not a dialog
@@ -234,72 +252,208 @@ HCURSOR CyuvplayerDlg::OnQueryDragIcon()
 
 void CyuvplayerDlg::Resize(int width, int height)
 {
-    CRect wRect[2], btnRect;
-    int w, h, new_height;
+    CRect wRect[2];
+    int w, h;
 
     h = 16;
     w = 16;
 
-    this->width  = width;
-    this->height = height;
-    for ( t_width = 2  ; t_width  < width  ; t_width  *= 2 );
-    for ( t_height = 2 ; t_height < height ; t_height *= 2 );
+    BOOL sizeChanged = ( width != this->width ) || ( height != this->height ) || ( rgba == NULL );
 
-    if ( y != NULL ) delete y;
-    if ( u != NULL ) delete u;
-    if ( v != NULL ) delete v;
+    if ( sizeChanged ) {
+        this->width  = width;
+        this->height = height;
+        for ( t_width = 2  ; t_width  < width  ; t_width  *= 2 );
+        for ( t_height = 2 ; t_height < height ; t_height *= 2 );
 
-    if ( rgba != NULL ) delete rgba;
-    if ( misc != NULL ) delete misc;
+        if ( y != NULL ) { delete[] y; y = NULL; }
+        if ( u != NULL ) { delete[] u; u = NULL; }
+        if ( v != NULL ) { delete[] v; v = NULL; }
 
-    if ( segment != NULL) delete segment;
+        if ( rgba != NULL ) { delete[] rgba; rgba = NULL; }
+        if ( misc != NULL ) { delete[] misc; misc = NULL; }
 
-    y = new unsigned char[width*height*2];
-    u = new unsigned char[width*height*2];
-    v = new unsigned char[width*height*2];
+        if ( segment != NULL) { delete[] segment; segment = NULL; }
 
-    rgba    = new unsigned char[t_width*t_height*4];
-    segment = new unsigned char[t_width*t_height*4];
+        y = new unsigned char[width*height*2];
+        u = new unsigned char[width*height*2];
+        v = new unsigned char[width*height*2];
 
-    // reset alpha value to 255
-    memset( rgba, 255, sizeof(unsigned char)*t_width*t_height*4 );
+        rgba    = new unsigned char[t_width*t_height*4];
+        segment = new unsigned char[t_width*t_height*4];
 
-    // used for NV12, NV21, UYVY, RGB32, RGB24, RGB16
-    misc = new unsigned char[width*height*4];
+        // reset alpha value to 255
+        memset( rgba, 255, sizeof(unsigned char)*t_width*t_height*4 );
 
-    UpdateParameter();
-    OpenGLView->SetParam( t_width, t_height, ratio);
+        // used for NV12, NV21, UYVY, RGB32, RGB24, RGB16
+        misc = new unsigned char[width*height*4];
 
-    DrawSegment();
-    LoadFrame();
+        UpdateParameter();
+        OpenGLView->SetParam( t_width, t_height, ratio);
+
+        DrawSegment();
+        LoadFrame();
+    } else {
+        // Zoom only: keep frame buffers and textures, just re-apply the scale.
+        OpenGLView->ChangeRatio( ratio );
+    }
+
+    contentW = (int)floor(width*ratio);
+    contentH = (int)floor(height*ratio);
+    if ( contentW < 1 ) contentW = 1;
+    if ( contentH < 1 ) contentH = 1;
+
+    // Available viewer area inside the monitor work area, leaving room for
+    // the control strip below the view and the window frame.
+    RECT work = { 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN) };
+    MONITORINFO mi;
+    mi.cbSize = sizeof(mi);
+    if ( GetMonitorInfo(MonitorFromWindow(m_hWnd, MONITOR_DEFAULTTONEAREST), &mi) )
+        work = mi.rcWork;
+
+    // Measure non-client margins with both scrollbars hidden so the result
+    // does not depend on the scroll state left by the previous layout pass.
+    ShowScrollBar(SB_HORZ, FALSE);
+    ShowScrollBar(SB_VERT, FALSE);
+    SetWindowPos(NULL, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+    this->GetWindowRect(wRect[0]);
+    this->GetClientRect(wRect[1]);
+    int baseMarginW = wRect[0].Width() - wRect[1].Width();
+    int baseMarginH = wRect[0].Height() - wRect[1].Height();
+    if ( baseMarginW < 0 ) baseMarginW = 0;
+    if ( baseMarginH < 0 ) baseMarginH = 0;
+
+    // Split the frame margins so a fullscreen window can extend past the
+    // work area and let the client area reach the screen edges.
+    POINT clientOrigin = { 0, 0 };
+    this->ClientToScreen(&clientOrigin);
+    int leftBorder   = clientOrigin.x - wRect[0].left;
+    int topBorder    = clientOrigin.y - wRect[0].top;
+    int rightBorder  = wRect[0].right  - (clientOrigin.x + wRect[1].Width());
+    int bottomBorder = wRect[0].bottom - (clientOrigin.y + wRect[1].Height());
+    if ( leftBorder   < 0 ) leftBorder   = 0;
+    if ( topBorder    < 0 ) topBorder    = 0;
+    if ( rightBorder  < 0 ) rightBorder  = 0;
+    if ( bottomBorder < 0 ) bottomBorder = 0;
+
+    int workW = work.right - work.left;
+    int workH = work.bottom - work.top;
+
+    // If the frame plus controls fits inside the work area, size the window
+    // to the frame and center it; otherwise fill the work area and pan.
+    int wantW = contentW + baseMarginW;
+    int wantH = contentH + baseMarginH + h + MARGIN;
+    BOOL fillWork = ( wantW > workW ) || ( wantH > workH );
+
+    hasHScroll = hasVScroll = FALSE;
+    if ( fillWork ) {
+        // Decide scrollbar visibility; the fullscreen client area extends to
+        // the work-area edges on the left, right and bottom.
+        BOOL needH = ( contentW > workW );
+        BOOL needV = ( contentH > workH - topBorder - h - MARGIN );
+        for ( int pass = 0 ; pass < 3 ; pass++ ) {
+            int vScrollW = needV ? GetSystemMetrics(SM_CXVSCROLL) : 0;
+            int hScrollH = needH ? GetSystemMetrics(SM_CYHSCROLL) : 0;
+            int maxViewW = workW - vScrollW;
+            int maxViewH = workH - topBorder - h - MARGIN - hScrollH;
+            if ( maxViewW < 1 ) maxViewW = 1;
+            if ( maxViewH < 1 ) maxViewH = 1;
+
+            BOOL newH = ( contentW > maxViewW );
+            BOOL newV = ( contentH > maxViewH );
+            if ( newH == needH && newV == needV )
+                break;
+            needH = newH;
+            needV = newV;
+        }
+        hasHScroll = needH;
+        hasVScroll = needV;
+    }
+
+    ShowScrollBar(SB_HORZ, hasHScroll);
+    ShowScrollBar(SB_VERT, hasVScroll);
+
+    if ( fillWork ) {
+        SetWindowPos(NULL,
+                     work.left - leftBorder,
+                     work.top,
+                     workW + leftBorder + rightBorder,
+                     workH + bottomBorder,
+                     SWP_NOZORDER | SWP_FRAMECHANGED);
+    } else {
+        int x = work.left + (workW - wantW) / 2;
+        int y = work.top + (workH - wantH) / 2;
+        SetWindowPos(NULL, x, y, wantW, wantH,
+                     SWP_NOZORDER | SWP_FRAMECHANGED);
+    }
 
     this->GetWindowRect(wRect[0]);
     this->GetClientRect(wRect[1]);
+    visibleW = wRect[1].Width();
+    visibleH = wRect[1].Height() - (h + MARGIN);
+    if ( visibleW < 1 ) visibleW = 1;
+    if ( visibleH < 1 ) visibleH = 1;
 
-    int margin_w = wRect[0].Width()-wRect[1].Width();
+    m_view.SetWindowPos(NULL, 0, 0, visibleW, visibleH, 0);
+    OpenGLView->SetWindowPos(NULL, 0, 0, visibleW, visibleH, 0);
 
-    width  = (int)floor(width*ratio);
-    height = (int)floor(height*ratio);
+    int sliderW = visibleW - 5*w - 2*MARGIN;
+    if ( sliderW < 0 ) sliderW = 0;
 
-    m_view.SetWindowPos(NULL, 0, 0, width, height, 0);
-    OpenGLView->SetWindowPos(NULL, 0, 0, width, height, 0);
+    m_open_btn.SetWindowPos(    NULL, 0,   visibleH+MARGIN, w, h, 0);
+    m_rewind_btn.SetWindowPos(    NULL, w,   visibleH+MARGIN, w, h, 0);
+    m_play_btn.SetWindowPos(    NULL, w*2, visibleH+MARGIN, w, h, 0);
+    m_stop_btn.SetWindowPos(    NULL, w*3, visibleH+MARGIN, w, h, 0);
+    m_fforward_btn.SetWindowPos(NULL, w*4, visibleH+MARGIN, w, h, 0);
 
-    new_height =  height+wRect[0].Height() - wRect[1].Height() + h + MARGIN;
+    m_slider.SetWindowPos(        NULL, w*5+MARGIN, visibleH+MARGIN, sliderW, h, 0);
 
-    m_open_btn.SetWindowPos(    NULL, 0,   height+MARGIN, w, h, 0);
-    m_rewind_btn.SetWindowPos(    NULL, w,   height+MARGIN, w, h, 0);
-    m_play_btn.SetWindowPos(    NULL, w*2, height+MARGIN, w, h, 0);
-    m_stop_btn.SetWindowPos(    NULL, w*3, height+MARGIN, w, h, 0);
-    m_fforward_btn.SetWindowPos(NULL, w*4, height+MARGIN, w, h, 0);
+    // Center the output in the view. Negative offsets mean the frame is
+    // smaller than the view, so it is centered with empty space around it.
+    scrollX = (contentW - visibleW) / 2;
+    scrollY = (contentH - visibleH) / 2;
 
-    m_slider.SetWindowPos(        NULL, w*5+MARGIN, height+MARGIN, width-5*w-2*MARGIN, h, 0);
-    SetWindowPos(NULL, 0, 0, width+margin_w, new_height, SWP_NOMOVE);
+    UpdateScrollBars();
+    OpenGLView->SetScroll(scrollX, scrollY);
+}
 
-    this->GetWindowRect(wRect[0]);
-    this->GetClientRect(wRect[1]);
+void CyuvplayerDlg::UpdateScrollBars()
+{
+    SCROLLINFO si;
+    si.cbSize = sizeof(si);
+    si.fMask = SIF_RANGE | SIF_PAGE | SIF_POS;
+    si.nMin = 0;
 
-    new_height =  height+wRect[0].Height() - wRect[1].Height() + h + MARGIN;
-    SetWindowPos(NULL, 0, 0, width+margin_w, new_height, SWP_NOMOVE);
+    si.nMax = contentW > 0 ? contentW - 1 : 0;
+    si.nPage = visibleW;
+    si.nPos = scrollX > 0 ? scrollX : 0;
+    SetScrollInfo(SB_HORZ, &si, TRUE);
+
+    si.nMax = contentH > 0 ? contentH - 1 : 0;
+    si.nPage = visibleH;
+    si.nPos = scrollY > 0 ? scrollY : 0;
+    SetScrollInfo(SB_VERT, &si, TRUE);
+}
+
+void CyuvplayerDlg::ScrollView(int x, int y)
+{
+    // When the content is smaller than the view the only valid offset is the
+    // negative centering offset; otherwise the view pans from 0 to the excess.
+    int minX = ( contentW > visibleW ) ? 0 : (contentW - visibleW) / 2;
+    int maxX = ( contentW > visibleW ) ? (contentW - visibleW) : minX;
+    int minY = ( contentH > visibleH ) ? 0 : (contentH - visibleH) / 2;
+    int maxY = ( contentH > visibleH ) ? (contentH - visibleH) : minY;
+    if ( x < minX ) x = minX;
+    if ( y < minY ) y = minY;
+    if ( x > maxX ) x = maxX;
+    if ( y > maxY ) y = maxY;
+
+    scrollX = x;
+    scrollY = y;
+    SetScrollPos(SB_HORZ, scrollX, TRUE);
+    SetScrollPos(SB_VERT, scrollY, TRUE);
+    OpenGLView->SetScroll(scrollX, scrollY);
 }
 
 void CyuvplayerDlg::OnOpen()
@@ -369,41 +523,60 @@ void CyuvplayerDlg::OnSizeChange(UINT nID )
     Resize( customDlg->width, customDlg->height );
 }
 
+BOOL CyuvplayerDlg::ZoomStep(BOOL zoomIn)
+{
+    static const UINT zoomIDs[] = {
+        ID_ZOOM_41, ID_ZOOM_21, ID_ZOOM_11, ID_ZOOM_12, ID_ZOOM_14
+    };
+    static const float zoomRatios[] = {
+        4.0f, 2.0f, 1.0f, 0.5f, 0.25f
+    };
+
+    int current = 0;
+    float best = fabs(ratio - zoomRatios[0]);
+    for (int i = 1; i < 5; i++) {
+        float diff = fabs(ratio - zoomRatios[i]);
+        if (diff < best) {
+            best = diff;
+            current = i;
+        }
+    }
+
+    float oldRatio = ratio;
+    int next = zoomIn ? current - 1 : current + 1;
+    if (next >= 0 && next < 5)
+        OnZoom(zoomIDs[next]);
+    return ratio != oldRatio;
+}
+
 void CyuvplayerDlg::OnZoom(UINT nID )
 {
     // TODO: Add your command handler code here
-    int i;
-
-    // uncheck all size menu items
-    for (i = ID_ZOOM_START ; i <= ID_ZOOM_END ; i++)
-        menu->CheckMenuItem(i,    MF_UNCHECKED);
+    float newRatio;
 
     switch ( nID ) {
-        case ID_ZOOM_41:
-            menu->CheckMenuItem( ID_ZOOM_41, MF_CHECKED);
-            ratio = 4.0;
-            break;
-
-        case ID_ZOOM_21:
-            menu->CheckMenuItem( ID_ZOOM_21, MF_CHECKED);
-            ratio = 2.0;
-            break;
-
-        case ID_ZOOM_11:
-            menu->CheckMenuItem( ID_ZOOM_11, MF_CHECKED);
-            ratio = 1.0;
-            break;
-
-        case ID_ZOOM_12:
-            menu->CheckMenuItem( ID_ZOOM_12, MF_CHECKED);
-            ratio = 0.5;
-            break;
-
-        case ID_ZOOM_14:
-            menu->CheckMenuItem( ID_ZOOM_14, MF_CHECKED);
-            ratio = 0.25;
-            break;
+        case ID_ZOOM_41: newRatio = 4.0f;  break;
+        case ID_ZOOM_21: newRatio = 2.0f;  break;
+        case ID_ZOOM_11: newRatio = 1.0f;  break;
+        case ID_ZOOM_12: newRatio = 0.5f;  break;
+        case ID_ZOOM_14: newRatio = 0.25f; break;
+        default: return;
     }
+
+    // Do nothing if zoom-in would exceed the memory budget.
+    if ( newRatio > ratio ) {
+        int outW = (int)floor(width*newRatio);
+        int outH = (int)floor(height*newRatio);
+        if ( outW > MAX_VIEW_DIM || outH > MAX_VIEW_DIM )
+            return;
+    }
+
+    // uncheck all zoom menu items
+    for (int i = ID_ZOOM_START ; i <= ID_ZOOM_END ; i++)
+        menu->CheckMenuItem(i, MF_UNCHECKED);
+    menu->CheckMenuItem( nID, MF_CHECKED);
+
+    ratio = newRatio;
     Resize( width, height );
 }
 
@@ -461,9 +634,14 @@ void CyuvplayerDlg::OnColor(UINT nID )
             m_color = YUV420_10LE;
             break;
 
-        case ID_COLOR_YUV420_10BE:
-            menu->CheckMenuItem( ID_COLOR_YUV420_10BE, MF_CHECKED);
-            m_color = YUV420_10BE;
+        case ID_COLOR_YUV422_10LE:
+            menu->CheckMenuItem( ID_COLOR_YUV422_10LE, MF_CHECKED);
+            m_color = YUV422_10LE;
+            break;
+
+        case ID_COLOR_YUV444_10LE:
+            menu->CheckMenuItem( ID_COLOR_YUV444_10LE, MF_CHECKED);
+            m_color = YUV444_10LE;
             break;
 
         case ID_COLOR_YUV444:
@@ -529,6 +707,8 @@ void CyuvplayerDlg::OnColor(UINT nID )
             m_color = YYY;
 
     }
+    if ( loadingFile )
+        return;
     UpdateParameter();
     LoadFrame();
 }
@@ -546,16 +726,16 @@ void CyuvplayerDlg::UpdateParameter()
     else { _lseeki64( fd, 0, SEEK_END ); size = _telli64(fd); }
 
     frame_size_y = width*height;
-    if (m_color == YUV444 || m_color == PACKED_YUV444)
+    if (m_color == YUV444 || m_color == YUV444_10LE || m_color == PACKED_YUV444)
         frame_size_uv = width*height;
-    else if (m_color == YUV422 || m_color == UYVY || m_color == YUYV)
+    else if (m_color == YUV422 || m_color == YUV422_10LE || m_color == UYVY || m_color == YUYV)
         frame_size_uv = ((width+1)>>1)*height;
-    else if (m_color == YUV420 || m_color == NV12 || m_color == NV21 || m_color == YUV420_10LE || m_color == YUV420_10BE)
+    else if (m_color == YUV420 || m_color == YUV420_10LE || m_color == NV12 || m_color == NV21)
         frame_size_uv = ((width+1)>>1) * ((height+1)>>1);
     else
         frame_size_uv = 0;
 
-    if ( m_color == YUV420_10LE || m_color == YUV420_10BE) {
+    if ( m_color == YUV420_10LE || m_color == YUV422_10LE || m_color == YUV444_10LE) {
         frame_size_y  *= 2;
         frame_size_uv *= 2;
     }
@@ -763,25 +943,23 @@ void CyuvplayerDlg::yuv2rgb(void)
             }
         }
 
-    } else if ( m_color == YUV420_10LE || m_color == YUV420_10BE ) {
+    } else if ( m_color == YUV420_10LE || m_color == YUV422_10LE || m_color == YUV444_10LE ) {
+        int uvXShift = (m_color == YUV444_10LE) ? 0 : 1;
+        int uvYShift = (m_color == YUV420_10LE) ? 1 : 0;
+        int uvStride = (m_color == YUV444_10LE) ? width : ((width+1)>>1);
+
 #pragma omp parallel for private(j,i,c,d,e,cur) schedule(static) if (height >= 256)
         for ( j = 0 ; j < height ; j++ ) {
             unsigned char* line = rgba + j*(t_width<<2);
+            const unsigned char* uRow = u + ((j>>uvYShift)*uvStride)*2;
+            const unsigned char* vRow = v + ((j>>uvYShift)*uvStride)*2;
             cur = line;
             for ( i = 0 ; i < width ; i++ ) {
+                int ui = i >> uvXShift;
 
-                if (m_color == YUV420_10BE)
-                {
-                    c = (y[j*width*2 +  i*2] << 8) | y[j*width*2 +  i*2 + 1];
-                    d = (u[(j>>1)*width+(i>>1<<1)  ] << 8) | u[(j>>1)*width+(i>>1<<1)+1];
-                    e = (v[(j>>1)*width+(i>>1<<1)  ] << 8) | v[(j>>1)*width+(i>>1<<1)+1];
-                }
-                else
-                {
-                    c = (y[j*width*2 +  i*2 + 1] << 8)  | y[j*width*2 +  i*2];
-                    d = (u[(j>>1)*width+(i>>1<<1)+1] << 8)  | u[(j>>1)*width+(i>>1<<1)  ];
-                    e = (v[(j>>1)*width+(i>>1<<1)+1] << 8)  | v[(j>>1)*width+(i>>1<<1)  ];
-                }
+                c = y[(j*width+i)*2    ] | (y[(j*width+i)*2 + 1] << 8);
+                d = uRow[ui*2          ] | (uRow[ui*2 + 1] << 8);
+                e = vRow[ui*2          ] | (vRow[ui*2 + 1] << 8);
 
                 c = c - (16<<2);
                 d = d - (128<<2);
@@ -962,6 +1140,59 @@ void CyuvplayerDlg::OnFileExit()
 
 BOOL CyuvplayerDlg::PreTranslateMessage(MSG* pMsg)
 {
+    // Horizontal wheel/tilt is not used.
+    if (pMsg->message == WM_MOUSEHWHEEL)
+        return TRUE;
+
+    if (pMsg->message == WM_MOUSEWHEEL) {
+        CPoint pt;
+        pt.x = (short)LOWORD(pMsg->lParam);
+        pt.y = (short)HIWORD(pMsg->lParam);
+        CRect viewRect;
+        if (OpenGLView && OpenGLView->m_hWnd) {
+            OpenGLView->GetWindowRect(&viewRect);
+            if (viewRect.PtInRect(pt)) {
+                int delta = (short)HIWORD(pMsg->wParam);
+                DWORD now = GetTickCount();
+                if (delta != 0 && now - lastZoomTick >= WHEEL_ZOOM_COOLDOWN_MS) {
+                    if (ZoomStep(delta > 0))
+                        lastZoomTick = now;
+                }
+                return TRUE;
+            }
+        }
+    }
+
+    if (pMsg->message == WM_LBUTTONDOWN) {
+        if (OpenGLView && pMsg->hwnd == OpenGLView->m_hWnd) {
+            panning = TRUE;
+            panLast = pMsg->pt;
+            ::SetCapture(pMsg->hwnd);
+            return TRUE;
+        }
+    }
+
+    if (pMsg->message == WM_MOUSEMOVE && panning) {
+        CPoint pt = pMsg->pt;
+        int dx = pt.x - panLast.x;
+        int dy = pt.y - panLast.y;
+        if (dx != 0 || dy != 0) {
+            ScrollView(scrollX - dx, scrollY - dy);
+            panLast = pt;
+        }
+        return TRUE;
+    }
+
+    if (pMsg->message == WM_LBUTTONUP && panning) {
+        panning = FALSE;
+        ::ReleaseCapture();
+        return TRUE;
+    }
+
+    if (pMsg->message == WM_CAPTURECHANGED && panning) {
+        panning = FALSE;
+    }
+
     if (pMsg->message == WM_KEYDOWN) {
 
         switch ( pMsg->wParam ) {
@@ -974,35 +1205,11 @@ BOOL CyuvplayerDlg::PreTranslateMessage(MSG* pMsg)
                 return TRUE;
 
             case VK_UP:
-                if ( ratio > 3.5 )
-                    return TRUE;
-                else if ( ratio > 1.5 )
-                    OnZoom(ID_ZOOM_41);
-                else if ( ratio > 0.9 )
-                    OnZoom(ID_ZOOM_21);
-                else if ( ratio > 0.4 )
-                    OnZoom(ID_ZOOM_11);
-                else if ( ratio > 0.4 )
-                    OnZoom(ID_ZOOM_11);
-                else
-                    OnZoom(ID_ZOOM_12);
-
+                ZoomStep(TRUE);
                 return TRUE;
 
             case VK_DOWN:
-                if ( ratio < 0.4 )
-                    return TRUE;
-                else if ( ratio < 0.6 )
-                    OnZoom(ID_ZOOM_14);
-                else if ( ratio < 1.1 )
-                    OnZoom(ID_ZOOM_12);
-                else if ( ratio < 2.1 )
-                    OnZoom(ID_ZOOM_11);
-                else if ( ratio < 2.1 )
-                    OnZoom(ID_ZOOM_11);
-                else
-                    OnZoom(ID_ZOOM_21);
-
+                ZoomStep(FALSE);
                 return TRUE;
 
             case VK_RETURN:
@@ -1045,8 +1252,8 @@ BOOL CyuvplayerDlg::PreTranslateMessage(MSG* pMsg)
                 OnFileGo();
                 return TRUE;
 
-            case 'x':
-            case 'X':
+            case 'q':
+            case 'Q':
                 OnOK();
 
         }
@@ -1060,12 +1267,13 @@ void CyuvplayerDlg::OnDestroy()
     // TODO: Add your message handler code here
     delete customDlg;
 
-    if ( y != NULL ) delete y;
-    if ( u != NULL ) delete u;
-    if ( v != NULL ) delete v;
+    if ( y != NULL ) { delete[] y; y = NULL; }
+    if ( u != NULL ) { delete[] u; u = NULL; }
+    if ( v != NULL ) { delete[] v; v = NULL; }
 
-    if ( rgba != NULL ) delete rgba;
-    if ( misc != NULL ) delete misc;
+    if ( rgba != NULL ) { delete[] rgba; rgba = NULL; }
+    if ( misc != NULL ) { delete[] misc; misc = NULL; }
+    if ( segment != NULL ) { delete[] segment; segment = NULL; }
 
     if (pMapped) { UnmapViewOfFile(pMapped); pMapped = NULL; }
     if (hMapping) { CloseHandle(hMapping); hMapping = NULL; }
@@ -1080,6 +1288,7 @@ void CyuvplayerDlg::FileOpen( wchar_t* path )
     wchar_t* file;
     CString dbg;
 
+    loadingFile = TRUE;
     StopTimer();
 
     if (pMapped) { UnmapViewOfFile(pMapped); pMapped = NULL; }
@@ -1129,9 +1338,9 @@ void CyuvplayerDlg::FileOpen( wchar_t* path )
     if (strncmp(y4m_header, Y4M_MAGIC, Y4M_MAGIC_LEN) == 0) {
         char    interlace_inf = 'p';
         char    *tokstart, *tokend, *header_end;
-#define MAX_Y4m_COLOR_SPACE  8
-        const char *clrspace[MAX_Y4m_COLOR_SPACE] = { "420", "420jpeg", "420mpeg2", "420paldv", "420p10", "mono", "422", "444"}; // ignores chroma sample position
-        const int strlen_clrID[MAX_Y4m_COLOR_SPACE][2] =  { {3,ID_COLOR_YUV420},{7,ID_COLOR_YUV420},{8,ID_COLOR_YUV420},{8,ID_COLOR_YUV420},{6,ID_COLOR_YUV420_10LE},{4,ID_COLOR_Y},{3,ID_COLOR_YUV422},{3,ID_COLOR_YUV444} };
+#define MAX_Y4m_COLOR_SPACE  10
+        const char *clrspace[MAX_Y4m_COLOR_SPACE] = { "420", "420jpeg", "420mpeg2", "420paldv", "420p10", "mono", "422", "444", "422p10", "444p10"}; // ignores chroma sample position
+        const int strlen_clrID[MAX_Y4m_COLOR_SPACE][2] =  { {3,ID_COLOR_YUV420},{7,ID_COLOR_YUV420},{8,ID_COLOR_YUV420},{8,ID_COLOR_YUV420},{6,ID_COLOR_YUV420_10LE},{4,ID_COLOR_Y},{3,ID_COLOR_YUV422},{3,ID_COLOR_YUV444},{6,ID_COLOR_YUV422_10LE},{6,ID_COLOR_YUV444_10LE} };
         UINT    nIDcolor = ID_COLOR_YUV420;
         int     pos_1st_frm;
         for (pos_1st_frm = 0; pos_1st_frm < bytesRead; pos_1st_frm++)
@@ -1221,16 +1430,24 @@ void CyuvplayerDlg::FileOpen( wchar_t* path )
         else
             file = file++;
 
-        // color detection from filename: 420le10/ nv12/ 444/ 422/ 420
+        // color detection from filename: base format (420/422/444) + "p10le" marker
+        // (ffmpeg-style, e.g. yuv420p10le; "10b" is also accepted)
         UINT nIDcolor = ID_COLOR_YUV420; // default color YUV420
         {
-            const wchar_t *color_kword[5] = { L"420le10", L"nv12", L"444", L"422", L"420" };
-            const UINT color_id[5] = { ID_COLOR_YUV420_10LE, ID_COLOR_NV12, ID_COLOR_YUV444, ID_COLOR_YUV422, ID_COLOR_YUV420 };
-            for (i = 0; i < 5; ++i)
-                if (StrStrIW(file, color_kword[i]) != NULL) {
-                    nIDcolor = color_id[i];
-                    break;
-                }
+            BOOL is10bit = ( StrStrIW(file, L"p10le") != NULL ) ||
+                           ( StrStrIW(file, L"10b")   != NULL );
+
+            if ( StrStrIW(file, L"nv12") != NULL ) {
+                nIDcolor = ID_COLOR_NV12;
+            } else if ( StrStrIW(file, L"444") != NULL ) {
+                nIDcolor = is10bit ? ID_COLOR_YUV444_10LE : ID_COLOR_YUV444;
+            } else if ( StrStrIW(file, L"422") != NULL ) {
+                nIDcolor = is10bit ? ID_COLOR_YUV422_10LE : ID_COLOR_YUV422;
+            } else if ( StrStrIW(file, L"420") != NULL ) {
+                nIDcolor = is10bit ? ID_COLOR_YUV420_10LE : ID_COLOR_YUV420;
+            } else if ( is10bit ) {
+                nIDcolor = ID_COLOR_YUV420_10LE;
+            }
             OnColor(nIDcolor);
         }
 
@@ -1282,7 +1499,20 @@ void CyuvplayerDlg::FileOpen( wchar_t* path )
                 int nTotal = sizeof(sizeWHcand) / sizeof(sizeWHcand[0]);
                 for (int k = 0; k < nTotal; ++k) {
                     int w = sizeWHcand[k][0], h = sizeWHcand[k][1];
-                    __int64 frame = (__int64)w * h * 3 / 2; // YUV420
+                    __int64 wh = (__int64)w * h;
+                    __int64 frame;
+                    if ( nIDcolor == ID_COLOR_YUV444 )
+                        frame = wh * 3;
+                    else if ( nIDcolor == ID_COLOR_YUV444_10LE )
+                        frame = wh * 6;
+                    else if ( nIDcolor == ID_COLOR_YUV422 )
+                        frame = wh * 2;
+                    else if ( nIDcolor == ID_COLOR_YUV422_10LE )
+                        frame = wh * 4;
+                    else if ( nIDcolor == ID_COLOR_YUV420_10LE )
+                        frame = wh * 3;
+                    else
+                        frame = wh * 3 / 2; // YUV420 / NV12
                     if (frame > 0 && fileSize % frame == 0) {
                         candOnly = k; nCand++;
                     }
@@ -1332,6 +1562,7 @@ void CyuvplayerDlg::FileOpen( wchar_t* path )
 
     UpdateParameter();
     LoadFrame();
+    loadingFile = FALSE;
 }
 void CyuvplayerDlg::OnDropFiles(HDROP hDropInfo)
 {
@@ -1388,8 +1619,30 @@ void CyuvplayerDlg::OnContextMenu(CWnd* pWnd, CPoint point)
 
 void CyuvplayerDlg::OnHScroll(UINT nSBCode, UINT nPos, CScrollBar* pScrollBar)
 {
-    // TODO: Add your message handler code here and/or call default
+    // Dialog horizontal scrollbar (pScrollBar == NULL) pans the view.
+    if ( pScrollBar == NULL ) {
+        SCROLLINFO si;
+        si.cbSize = sizeof(si);
+        si.fMask = SIF_ALL;
+        GetScrollInfo(SB_HORZ, &si);
 
+        int pos = scrollX;
+        switch ( nSBCode ) {
+            case SB_LEFT:       pos = si.nMin; break;
+            case SB_RIGHT:      pos = si.nMax; break;
+            case SB_LINELEFT:   pos -= 16; break;
+            case SB_LINERIGHT:  pos += 16; break;
+            case SB_PAGELEFT:   pos -= (int)si.nPage; break;
+            case SB_PAGERIGHT:  pos += (int)si.nPage; break;
+            case SB_THUMBPOSITION:
+            case SB_THUMBTRACK: pos = si.nTrackPos; break;
+            default: return;
+        }
+        ScrollView(pos, scrollY);
+        return;
+    }
+
+    // TODO: Add your command handler code here
     cur = m_slider.GetPos();
     if ( cur >= count )
         cur = count-1;
@@ -1397,6 +1650,33 @@ void CyuvplayerDlg::OnHScroll(UINT nSBCode, UINT nPos, CScrollBar* pScrollBar)
     LoadFrame();
 
     CDialog::OnHScroll(nSBCode, nPos, pScrollBar);
+}
+
+void CyuvplayerDlg::OnVScroll(UINT nSBCode, UINT nPos, CScrollBar* pScrollBar)
+{
+    if ( pScrollBar == NULL ) {
+        SCROLLINFO si;
+        si.cbSize = sizeof(si);
+        si.fMask = SIF_ALL;
+        GetScrollInfo(SB_VERT, &si);
+
+        int pos = scrollY;
+        switch ( nSBCode ) {
+            case SB_TOP:        pos = si.nMin; break;
+            case SB_BOTTOM:     pos = si.nMax; break;
+            case SB_LINEUP:     pos -= 16; break;
+            case SB_LINEDOWN:   pos += 16; break;
+            case SB_PAGEUP:     pos -= (int)si.nPage; break;
+            case SB_PAGEDOWN:   pos += (int)si.nPage; break;
+            case SB_THUMBPOSITION:
+            case SB_THUMBTRACK: pos = si.nTrackPos; break;
+            default: return;
+        }
+        ScrollView(scrollX, pos);
+        return;
+    }
+
+    CDialog::OnVScroll(nSBCode, nPos, pScrollBar);
 }
 
 void CyuvplayerDlg::OnCmenuSaveLuminance()

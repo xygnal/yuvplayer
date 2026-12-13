@@ -42,7 +42,7 @@
 
 #define ID_COLOR_START                  40000
 #define ID_COLOR_YUV420_10LE            40000
-#define ID_COLOR_YUV420_10BE            40001
+#define ID_COLOR_YUV422_10LE            40001
 #define ID_COLOR_YUV444                 40002
 #define ID_COLOR_YUV422                 40003
 #define ID_COLOR_UYVY                   40004
@@ -55,7 +55,8 @@
 #define ID_COLOR_RGB32                  40011
 #define ID_COLOR_RGB24                  40012
 #define ID_COLOR_RGB16                  40013
-#define ID_COLOR_END                    40013
+#define ID_COLOR_YUV444_10LE            40014
+#define ID_COLOR_END                    40014
 
 #define ID_SIZE_START                   40020
 #define ID_SIZE_2160P                   40020
@@ -90,7 +91,9 @@
 #define IDC_FMT_422                       2201
 #define IDC_FMT_444                       2202
 #define IDC_FMT_NV12                      2203
-#define IDC_FMT_420LE10                   2204
+#define IDC_FMT_420P10LE                  2204
+#define IDC_FMT_422P10LE                  2205
+#define IDC_FMT_444P10LE                  2206
 
 // Next default values for new objects
 //

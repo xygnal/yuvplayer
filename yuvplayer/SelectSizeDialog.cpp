@@ -2,8 +2,8 @@
 #include "yuvplayer.h"
 #include "SelectSizeDialog.h"
 
-static const UINT g_formatColorID[5] = { ID_COLOR_YUV420, ID_COLOR_YUV422, ID_COLOR_YUV444, ID_COLOR_NV12, ID_COLOR_YUV420_10LE };
-static const UINT g_formatRadioID[5] = { IDC_FMT_420, IDC_FMT_422, IDC_FMT_444, IDC_FMT_NV12, IDC_FMT_420LE10 };
+static const UINT g_formatColorID[7] = { ID_COLOR_YUV420, ID_COLOR_YUV422, ID_COLOR_YUV444, ID_COLOR_NV12, ID_COLOR_YUV420_10LE, ID_COLOR_YUV422_10LE, ID_COLOR_YUV444_10LE };
+static const UINT g_formatRadioID[7] = { IDC_FMT_420, IDC_FMT_422, IDC_FMT_444, IDC_FMT_NV12, IDC_FMT_420P10LE, IDC_FMT_422P10LE, IDC_FMT_444P10LE };
 
 IMPLEMENT_DYNAMIC(CSelectSizeDialog, CDialog)
 
@@ -40,7 +40,7 @@ void CSelectSizeDialog::SetCandidates(const int (*sizeWHcand)[2], int nTotal, __
 
 void CSelectSizeDialog::SetInitColor(UINT nIDcolor)
 {
-    for (int i = 0; i < 5; ++i)
+    for (int i = 0; i < 7; ++i)
         if (g_formatColorID[i] == nIDcolor) {
             m_format = i;
             return;
@@ -56,6 +56,8 @@ __int64 CSelectSizeDialog::FrameBytes(int w, int h) const
         case 2: return wh * 3; // YUV444
         case 3: return wh * 3 / 2; // NV12
         case 4: return wh * 3; // YUV420 10bit LE
+        case 5: return wh * 4; // YUV422 10bit LE
+        case 6: return wh * 6; // YUV444 10bit LE
         default: return wh * 3 / 2; // YUV420
     }
 }
@@ -86,7 +88,7 @@ void CSelectSizeDialog::DoDataExchange(CDataExchange* pDX)
 
 BEGIN_MESSAGE_MAP(CSelectSizeDialog, CDialog)
     ON_CONTROL_RANGE(BN_CLICKED, 2000, 2064, OnRadioClicked)
-    ON_CONTROL_RANGE(BN_CLICKED, IDC_FMT_420, IDC_FMT_420LE10, OnFormatClicked)
+    ON_CONTROL_RANGE(BN_CLICKED, IDC_FMT_420, IDC_FMT_444P10LE, OnFormatClicked)
     ON_EN_CHANGE(IDC_EDIT_CUSTOM_W, OnEnChangeCustom)
     ON_EN_CHANGE(IDC_EDIT_CUSTOM_H, OnEnChangeCustom)
 END_MESSAGE_MAP()
@@ -304,10 +306,10 @@ void CSelectSizeDialog::OnEnChangeCustom()
 void CSelectSizeDialog::OnFormatClicked(UINT nID)
 {
     int sel = nID - IDC_FMT_420;
-    if (sel < 0 || sel > 4) return;
+    if (sel < 0 || sel > 6) return;
 
     // ensure check states (BS_AUTORADIOBUTTON handles group, but ensure)
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < 7; ++i) {
         CButton* b = (CButton*)GetDlgItem(g_formatRadioID[i]);
         if (b) b->SetCheck(i == sel ? BST_CHECKED : BST_UNCHECKED);
     }

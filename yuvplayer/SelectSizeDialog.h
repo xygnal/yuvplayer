@@ -50,7 +50,7 @@ private:
     __int64 m_candFrames[64];
     int  m_nCand;
     __int64 m_fileSize;
-    int  m_format; // 0:420 1:422 2:444 3:NV12 4:420le10
+    int  m_format; // 0:420 1:422 2:444 3:NV12 4:420p10le 5:422p10le 6:444p10le
 
     CArray<CButton*, CButton*> m_radios;
 };

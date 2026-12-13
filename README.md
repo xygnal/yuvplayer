@@ -47,7 +47,7 @@ Lightweight YUV player supporting various YUV formats.
 | p / Space | Play/Pause |
 | o | Open file |
 | g | Go to frame |
-| x | Exit |
+| q | Exit |
 | 2 | 2160p (UHD) |
 | 1 | 1080p (FHD) |
 | 7 | 720p (HD) |

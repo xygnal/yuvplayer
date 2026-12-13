@@ -48,8 +48,9 @@
 
 #define MARGIN 2
 #define MAX_PATH_LEN 1024
+#define WHEEL_ZOOM_COOLDOWN_MS 200
 
-enum color_format { YUV420_10BE, YUV420_10LE, YUV444, YUV422, YUV420, UYVY, YUYV, YYY, PACKED_YUV444, NV12, NV21, RGB32, RGB24, RGB16 };
+enum color_format { YUV420_10LE, YUV422_10LE, YUV444_10LE, YUV444, YUV422, YUV420, UYVY, YUYV, YYY, PACKED_YUV444, NV12, NV21, RGB32, RGB24, RGB16 };
 enum segment_type { SEGMENT16x16 = 1, SEGMENT32x32 = 2, SEGMENT64x64 = 4};
 
 // CyuvplayerDlg dialog
@@ -107,6 +108,11 @@ private:
 
     float ratio;
 
+    int contentW, contentH;
+    int visibleW, visibleH;
+    int scrollX, scrollY;
+    BOOL hasHScroll, hasVScroll;
+
     int m_sizeHdrFile;
     int m_sizeHdrFrame;
     int m_rateNum;
@@ -130,6 +136,9 @@ private:
     CSizeDialog* customDlg;
 
     void Resize(int width, int height);
+    void ScrollView(int x, int y);
+    BOOL ZoomStep(BOOL zoomIn);
+    void UpdateScrollBars(void);
     void UpdateParameter(void);
     void LoadFrame(void);
     void yuv2rgb(void);
@@ -146,6 +155,10 @@ private:
     COpenGLView* OpenGLView;
 
     BOOL started;
+    BOOL loadingFile;
+    BOOL panning;
+    CPoint panLast;
+    DWORD lastZoomTick;
     CMenu* menu;
 
 public:
@@ -170,6 +183,7 @@ public:
     afx_msg void OnFileGo();
     afx_msg void OnContextMenu(CWnd* /*pWnd*/, CPoint /*point*/);
     afx_msg void OnHScroll(UINT nSBCode, UINT nPos, CScrollBar* pScrollBar);
+    afx_msg void OnVScroll(UINT nSBCode, UINT nPos, CScrollBar* pScrollBar);
     afx_msg void OnCmenuSaveLuminance();
     afx_msg void OnCmenuSaveYuv444();
     afx_msg void OnCmenuSaveYuv422();

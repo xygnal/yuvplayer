@@ -75,6 +75,8 @@ protected:
     BOOL shaderReady;
 
     float ratio;
+    int scrollX;
+    int scrollY;
 
     DECLARE_MESSAGE_MAP()
     HGLRC m_hRC;
@@ -88,6 +90,8 @@ public:
     afx_msg BOOL OnEraseBkgnd(CDC* pDC);
     void SetParam(int width, int height, float ratio);
     void ChangeRatio(float ratio);
+    void SetScroll(int x, int y);
+    void ApplyProjection(int cx, int cy);
     void LoadTexture(unsigned char* rgba);
     void LoadSegmentTexture(unsigned char* segment);
     BOOL InitShaders();

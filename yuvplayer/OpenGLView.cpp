@@ -107,6 +107,8 @@ COpenGLView::COpenGLView()
     t_width = 0;
     t_height = 0;
     ratio = 1.0;
+    scrollX = 0;
+    scrollY = 0;
 }
 
 COpenGLView::~COpenGLView()
@@ -298,12 +300,40 @@ int COpenGLView::OnCreate(LPCREATESTRUCT lpCreateStruct)
     return 0;
 }
 
+void COpenGLView::ApplyProjection(int cx, int cy)
+{
+    if ( cx < 1 ) cx = 1;
+    if ( cy < 1 ) cy = 1;
+    glViewport(0,0,cx,cy);
+    glMatrixMode(GL_PROJECTION); glLoadIdentity(); glOrtho(0,cx,cy,0,0,100);
+    glMatrixMode(GL_MODELVIEW); glLoadIdentity(); glTranslatef(0,0,-10.0f);
+    glTranslatef((GLfloat)-scrollX,(GLfloat)-scrollY,0.0f);
+    glScalef(ratio,ratio,1.f);
+}
+
+void COpenGLView::ChangeRatio(float ratio)
+{
+    this->ratio = ratio;
+    RECT r;
+    GetClientRect(&r);
+    ApplyProjection(r.right, r.bottom);
+    Invalidate(NULL);
+}
+
+void COpenGLView::SetScroll(int x, int y)
+{
+    scrollX = x;
+    scrollY = y;
+    RECT r;
+    GetClientRect(&r);
+    ApplyProjection(r.right, r.bottom);
+    Invalidate(NULL);
+}
+
 void COpenGLView::OnSize(UINT nType, int cx, int cy)
 {
     CView::OnSize(nType, cx, cy);
-    glViewport(0,0,cx,cy);
-    glMatrixMode(GL_PROJECTION); glLoadIdentity(); glOrtho(0,cx,cy,0,0,100);
-    glMatrixMode(GL_MODELVIEW); glLoadIdentity(); glTranslatef(0,0,-10.0f); glScalef(ratio,ratio,1.f);
+    ApplyProjection(cx, cy);
 }
 
 LRESULT COpenGLView::OnDisplayChange(WPARAM wParam, LPARAM lParam)
@@ -311,9 +341,7 @@ LRESULT COpenGLView::OnDisplayChange(WPARAM wParam, LPARAM lParam)
     // Display mode may change while sleeping; reapply viewport and redraw
     RECT r;
     GetClientRect(&r);
-    glViewport(0,0,r.right,r.bottom);
-    glMatrixMode(GL_PROJECTION); glLoadIdentity(); glOrtho(0,r.right,r.bottom,0,0,100);
-    glMatrixMode(GL_MODELVIEW); glLoadIdentity(); glTranslatef(0,0,-10.0f); glScalef(ratio,ratio,1.f);
+    ApplyProjection(r.right, r.bottom);
     Invalidate(NULL);
     return TRUE;
 }
@@ -339,9 +367,9 @@ void COpenGLView::SetParam(int width, int height, float ratio)
     for ( t_width = 2  ; t_width  < width  ; t_width  *= 2 );
     for ( t_height = 2 ; t_height < height ; t_height *= 2 );
     yuvW = width; yuvH = height;
-    this->ratio = ratio;
     loaded[0] = FALSE; loaded[1] = FALSE;
     // YUV textures will be reallocated on next LoadYUV call
+    ChangeRatio(ratio);
 }
 
 void COpenGLView::LoadYUV420Texture(unsigned char* y, unsigned char* u, unsigned char* v, int w, int h) {
